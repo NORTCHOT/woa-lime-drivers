@@ -1,0 +1,106 @@
+name: Build drivers
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - '*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SOLUTION_FILE_PATH: .\build\WoA-lime.sln
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        CONFIGURATION: [Debug, Release]
+
+    env:
+      CONFIGURATION: ${{ matrix.CONFIGURATION }}
+      OUTPUT_DIR: build\ARM64\${{ matrix.CONFIGURATION }}\Output
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+
+      - name: Build ${{ matrix.CONFIGURATION }} ARM64
+        run: msbuild /m /p:Configuration=${{ matrix.CONFIGURATION }} /p:Platform=ARM64 ${{ env.SOLUTION_FILE_PATH }}
+
+      - name: Package drivers
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "stage-$($env:CONFIGURATION)"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          Get-ChildItem -Path $env:OUTPUT_DIR -Directory | ForEach-Object {
+            $dst = Join-Path $stage $_.Name
+            Copy-Item -Path $_.FullName -Destination $dst -Recurse -Force
+            $pdb = Join-Path $env:OUTPUT_DIR "$($_.Name).pdb"
+            if (Test-Path $pdb) {
+              Copy-Item -Path $pdb -Destination $dst -Force
+            }
+          }
+
+          Get-ChildItem -Path $env:OUTPUT_DIR -Filter "*.cer" -File | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $stage -Force
+          }
+
+          New-Item -ItemType Directory -Path "dist" -Force | Out-Null
+          $zipPath = "dist\WoA-lime-ARM64-$($env:CONFIGURATION).zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WoA-lime-ARM64-${{ matrix.CONFIGURATION }}
+          path: dist/WoA-lime-ARM64-${{ matrix.CONFIGURATION }}.zip
+
+  release:
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Prepare version and asset names
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="build-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          fi
+          for cfg in Debug Release; do
+            mv "dist/WoA-lime-ARM64-${cfg}.zip" "dist/WoA-lime-ARM64-${cfg}-${TAG}.zip"
+          done
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: WoA-lime (${{ steps.meta.outputs.tag }})
+          files: dist/*.zip
+          generate_release_notes: true
