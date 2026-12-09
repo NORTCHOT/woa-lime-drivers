@@ -1,0 +1,42 @@
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+CatalogFile = PMICGPIO.cat
+DriverVer   =
+PnpLockdown = 1
+[DestinationDirs]
+DefaultDestDir = 13
+[SourceDisksNames]
+1 = %DiskName%,,,""
+[SourceDisksFiles]
+PMICGPIO.sys = 1,,
+[Manufacturer]
+%ManufacturerName% = Standard,NTARM64.10.0...16299
+[Standard.NTARM64.10.0...16299]
+%PMICGPIO.DeviceDesc% = PMICGPIO_Device, ACPI\KMRT0228
+[PMICGPIO_Device.NT]
+CopyFiles = File_Copy
+[File_Copy]
+PMICGPIO.sys
+[PMICGPIO_Device.NT.Services]
+AddService = PMICGPIO,%SPSVCINST_ASSOCSERVICE%, PMICGPIO_Service_Inst
+[PMICGPIO_Service_Inst]
+DisplayName    = %PMICGPIO.SVCDESC%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %13%\PMICGPIO.sys
+Dependencies   = GPIOClx0101
+[PMICGPIO_Device.NT.Wdf]
+KmdfService = PMICGPIO, PMICGPIO_wdfsect
+[PMICGPIO_wdfsect]
+KmdfLibraryVersion = $KMDFVERSION$
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderName = "nrtcht"
+ManufacturerName = "Qualcomm"
+DiskName = "Qualcomm PMIC GPIO Controller Installation Disk"
+PMICGPIO.DeviceDesc = "Qualcomm PMIC GPIO Controller"
+PMICGPIO.SVCDESC = "Qualcomm PMIC GPIO Controller Service"

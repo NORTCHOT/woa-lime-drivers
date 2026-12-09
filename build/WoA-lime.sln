@@ -1,0 +1,40 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.9.34622.214
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "SPMI", "..\src\SPMI\SPMI.vcxproj", "{11111111-1111-4111-8111-000000000001}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "PMIC", "..\src\PMIC\PMIC.vcxproj", "{11111111-1111-4111-8111-000000000002}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "PMICGPIO", "..\src\PMICGPIO\PMICGPIO.vcxproj", "{11111111-1111-4111-8111-000000000003}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|ARM64 = Debug|ARM64
+		Release|ARM64 = Release|ARM64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{11111111-1111-4111-8111-000000000001}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{11111111-1111-4111-8111-000000000001}.Debug|ARM64.Build.0 = Debug|ARM64
+		{11111111-1111-4111-8111-000000000001}.Debug|ARM64.Deploy.0 = Debug|ARM64
+		{11111111-1111-4111-8111-000000000001}.Release|ARM64.ActiveCfg = Release|ARM64
+		{11111111-1111-4111-8111-000000000001}.Release|ARM64.Build.0 = Release|ARM64
+		{11111111-1111-4111-8111-000000000001}.Release|ARM64.Deploy.0 = Release|ARM64
+		{11111111-1111-4111-8111-000000000002}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{11111111-1111-4111-8111-000000000002}.Debug|ARM64.Build.0 = Debug|ARM64
+		{11111111-1111-4111-8111-000000000002}.Debug|ARM64.Deploy.0 = Debug|ARM64
+		{11111111-1111-4111-8111-000000000002}.Release|ARM64.ActiveCfg = Release|ARM64
+		{11111111-1111-4111-8111-000000000002}.Release|ARM64.Build.0 = Release|ARM64
+		{11111111-1111-4111-8111-000000000002}.Release|ARM64.Deploy.0 = Release|ARM64
+		{11111111-1111-4111-8111-000000000003}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{11111111-1111-4111-8111-000000000003}.Debug|ARM64.Build.0 = Debug|ARM64
+		{11111111-1111-4111-8111-000000000003}.Debug|ARM64.Deploy.0 = Debug|ARM64
+		{11111111-1111-4111-8111-000000000003}.Release|ARM64.ActiveCfg = Release|ARM64
+		{11111111-1111-4111-8111-000000000003}.Release|ARM64.Build.0 = Release|ARM64
+		{11111111-1111-4111-8111-000000000003}.Release|ARM64.Deploy.0 = Release|ARM64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

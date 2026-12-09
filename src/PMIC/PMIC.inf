@@ -1,0 +1,41 @@
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+CatalogFile = PMIC.cat
+DriverVer   =
+PnpLockdown = 1
+[DestinationDirs]
+DefaultDestDir = 13
+[SourceDisksNames]
+1 = %DiskName%,,,""
+[SourceDisksFiles]
+PMIC.sys = 1,,
+[Manufacturer]
+%ManufacturerName% = Standard,NTARM64.10.0...16299
+[Standard.NTARM64.10.0...16299]
+%PMIC.DeviceDesc% = PMIC_Device, ACPI\KMRT1984
+[PMIC_Device.NT]
+CopyFiles = File_Copy
+[File_Copy]
+PMIC.sys
+[PMIC_Device.NT.Services]
+AddService = PMIC,%SPSVCINST_ASSOCSERVICE%, PMIC_Service_Inst
+[PMIC_Service_Inst]
+DisplayName    = %PMIC.SVCDESC%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 1
+ServiceBinary  = %13%\PMIC.sys
+[PMIC_Device.NT.Wdf]
+KmdfService = PMIC, PMIC_wdfsect
+[PMIC_wdfsect]
+KmdfLibraryVersion = $KMDFVERSION$
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderName = "nrtcht"
+ManufacturerName = "Qualcomm"
+DiskName = "Qualcomm PMIC Device Installation Disk"
+PMIC.DeviceDesc = "Qualcomm PMIC Device"
+PMIC.SVCDESC = "Qualcomm PMIC Service"

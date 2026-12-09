@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build WoA Driver (ARM64)",
+      "type": "shell",
+      "command": "C:\\Users\\nrtcht\\source\\repos\\WoA-lime\\build.cmd",
+      "options": {
+        "shell": {
+          "executable": "cmd.exe",
+          "args": ["/d", "/s", "/c"]
+        }
+      },
+      "problemMatcher": "$msCompile",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}
