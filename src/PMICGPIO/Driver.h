@@ -44,6 +44,13 @@ EXTERN_C_START
 #define PMIC_GPIO_PULL_DOWN         0x04
 #define PMIC_GPIO_PULL_DISABLE      0x05
 #define PMIC_GPIO_INT_BIT           0x01
+#define PMIC_MAX_TRACKED_PINS       (2 + PM6125_GPIO_COUNT)
+
+typedef struct _PMIC_PIN_STATE
+{
+    BOOLEAN ActiveBoth;
+    BOOLEAN LastLevel;
+} PMIC_PIN_STATE, *PPMIC_PIN_STATE;
 
 typedef struct _PMICGPIO_DEVICE_CONTEXT
 {
@@ -53,8 +60,7 @@ typedef struct _PMICGPIO_DEVICE_CONTEXT
     WDFWAITLOCK ConfigLock;
     UINT8 PonEnabledMask;
     UINT16 GpioEnabledMask;
-    USHORT PowerKeyDebounce;
-    BOOLEAN PowerKeyState;
+    PMIC_PIN_STATE PinStates[PMIC_MAX_TRACKED_PINS];
 } PMICGPIO_DEVICE_CONTEXT, *PPMICGPIO_DEVICE_CONTEXT;
 
 DRIVER_INITIALIZE DriverEntry;

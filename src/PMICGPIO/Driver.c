@@ -13,13 +13,15 @@ PmicGpioMapPin(
     _In_ PIN_NUMBER PinNumber,
     _Out_ PUINT16 PeriphBase,
     _Out_ PUINT8 BitMask,
-    _Out_ PBOOLEAN IsPon
+    _Out_ PBOOLEAN IsPon,
+    _Out_ PUINT8 Slot
     )
 {
     if (PinNumber == PIN_POWER_KEY) {
         *PeriphBase = PM6125_PON_BASE;
         *BitMask = PON_KPDPWR_BIT;
         *IsPon = TRUE;
+        *Slot = 0;
         return TRUE;
     }
 
@@ -27,6 +29,7 @@ PmicGpioMapPin(
         *PeriphBase = PM6125_PON_BASE;
         *BitMask = PON_RESIN_BIT;
         *IsPon = TRUE;
+        *Slot = 1;
         return TRUE;
     }
 
@@ -35,10 +38,62 @@ PmicGpioMapPin(
         *PeriphBase = PM6125_GPIO_PERIPH(gpioNum);
         *BitMask = PMIC_GPIO_INT_BIT;
         *IsPon = FALSE;
+        *Slot = (UINT8)(1 + gpioNum);
         return TRUE;
     }
 
     return FALSE;
+}
+
+static BOOLEAN
+PmicGpioIsActiveBoth(
+    _In_ KINTERRUPT_POLARITY Polarity
+    )
+{
+    return (Polarity == InterruptActiveBoth ||
+            Polarity == InterruptActiveBothTriggerLow ||
+            Polarity == InterruptActiveBothTriggerHigh);
+}
+
+static NTSTATUS
+PmicGpioClearPinInterrupt(
+    _In_ PPMICGPIO_DEVICE_CONTEXT Ctx,
+    _In_ UINT16 PeriphBase,
+    _In_ UINT8 ClearMask
+    )
+{
+    PVOID spmiCtx = Ctx->Spmi.Interface.Context;
+    NTSTATUS status;
+
+    status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_LATCHED_CLR), &ClearMask, 1);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    return Ctx->Spmi.ClearInterrupt(spmiCtx, PM6125_SID_PRIMARY, PeriphBase, ClearMask);
+}
+
+static NTSTATUS
+PmicGpioReadPinLevel(
+    _In_ PPMICGPIO_DEVICE_CONTEXT Ctx,
+    _In_ UINT16 PeriphBase,
+    _In_ UINT8 BitMask,
+    _In_ BOOLEAN IsPon,
+    _Out_ PBOOLEAN Level
+    )
+{
+    PVOID spmiCtx = Ctx->Spmi.Interface.Context;
+    UINT16 reg = IsPon ? (UINT16)(PeriphBase + PMIC_INT_RT_STS) : (UINT16)(PeriphBase + PMIC_GPIO_REG_STATUS);
+    UINT8 val = 0;
+    NTSTATUS status;
+
+    status = Ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, reg, &val, 1);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    *Level = ((val & BitMask) != 0);
+    return STATUS_SUCCESS;
 }
 
 static VOID
@@ -52,8 +107,7 @@ PmicGpioSilencePeripheral(
 
     Ctx->Spmi.SetInterruptEnabled(spmiCtx, PM6125_SID_PRIMARY, PeriphBase, FALSE);
     Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_EN_CLR), &allMask, 1);
-    Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_LATCHED_CLR), &allMask, 1);
-    Ctx->Spmi.ClearInterrupt(spmiCtx, PM6125_SID_PRIMARY, PeriphBase, allMask);
+    PmicGpioClearPinInterrupt(Ctx, PeriphBase, allMask);
 }
 
 static NTSTATUS
@@ -99,6 +153,7 @@ PmicGpioConfigureInputPin(
     return Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_GPIO_REG_EN_CTL), &val, 1);
 }
 
+/* Caller must hold Ctx->ConfigLock. */
 static NTSTATUS
 PmicGpioConfigureInterrupt(
     _In_ PPMICGPIO_DEVICE_CONTEXT Ctx,
@@ -115,42 +170,36 @@ PmicGpioConfigureInterrupt(
     UINT8 polHigh = 0;
     UINT8 polLow = 0;
     BOOLEAN wasEnabled = FALSE;
-    BOOLEAN activeBoth;
+    BOOLEAN activeBoth = PmicGpioIsActiveBoth(Polarity);
     NTSTATUS status;
-
-    activeBoth = (Polarity == InterruptActiveBoth ||
-                  Polarity == InterruptActiveBothTriggerLow ||
-                  Polarity == InterruptActiveBothTriggerHigh);
-
-    WdfWaitLockAcquire(Ctx->ConfigLock, NULL);
 
     if (MaskDuringChange) {
         status = Ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_EN_SET), &enSet, 1);
         if (!NT_SUCCESS(status)) {
-            goto Exit;
+            return status;
         }
         wasEnabled = ((enSet & BitMask) != 0);
         if (wasEnabled) {
             status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_EN_CLR), &BitMask, 1);
             if (!NT_SUCCESS(status)) {
-                goto Exit;
+                return status;
             }
         }
     }
 
     status = Ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_SET_TYPE), &setType, 1);
     if (!NT_SUCCESS(status)) {
-        goto Exit;
+        return status;
     }
 
     status = Ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_POL_HIGH), &polHigh, 1);
     if (!NT_SUCCESS(status)) {
-        goto Exit;
+        return status;
     }
 
     status = Ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_POL_LOW), &polLow, 1);
     if (!NT_SUCCESS(status)) {
-        goto Exit;
+        return status;
     }
 
     if (activeBoth) {
@@ -175,59 +224,116 @@ PmicGpioConfigureInterrupt(
 
     status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_SET_TYPE), &setType, 1);
     if (!NT_SUCCESS(status)) {
-        goto Exit;
+        return status;
     }
 
     if (!activeBoth && Polarity == InterruptActiveHigh) {
         status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_POL_LOW), &polLow, 1);
         if (!NT_SUCCESS(status)) {
-            goto Exit;
+            return status;
         }
         status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_POL_HIGH), &polHigh, 1);
     } else {
         status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_POL_HIGH), &polHigh, 1);
         if (!NT_SUCCESS(status)) {
-            goto Exit;
+            return status;
         }
         status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_POL_LOW), &polLow, 1);
     }
     if (!NT_SUCCESS(status)) {
-        goto Exit;
+        return status;
     }
 
-    status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_LATCHED_CLR), &BitMask, 1);
+    status = PmicGpioClearPinInterrupt(Ctx, PeriphBase, BitMask);
     if (!NT_SUCCESS(status)) {
-        goto Exit;
-    }
-
-    status = Ctx->Spmi.ClearInterrupt(spmiCtx, PM6125_SID_PRIMARY, PeriphBase, BitMask);
-    if (!NT_SUCCESS(status)) {
-        goto Exit;
+        return status;
     }
 
     if (wasEnabled) {
         status = Ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(PeriphBase + PMIC_INT_EN_SET), &BitMask, 1);
     }
 
-Exit:
-    WdfWaitLockRelease(Ctx->ConfigLock);
     return status;
 }
 
 static NTSTATUS
-PmicGpioArmPowerKey(
+PmicGpioArmLevelPin(
     _In_ PPMICGPIO_DEVICE_CONTEXT Ctx,
-    _In_ BOOLEAN Pressed
+    _In_ UINT16 PeriphBase,
+    _In_ UINT8 BitMask,
+    _In_ BOOLEAN CurrentLevel,
+    _In_ BOOLEAN MaskDuringChange
     )
 {
     return PmicGpioConfigureInterrupt(
         Ctx,
-        PM6125_PON_BASE,
-        PON_KPDPWR_BIT,
+        PeriphBase,
+        BitMask,
         LevelSensitive,
-        Pressed ? InterruptActiveLow : InterruptActiveHigh,
-        FALSE
+        CurrentLevel ? InterruptActiveLow : InterruptActiveHigh,
+        MaskDuringChange
         );
+}
+
+static NTSTATUS
+PmicGpioProcessActivePin(
+    _In_ PPMICGPIO_DEVICE_CONTEXT Ctx,
+    _In_ UINT16 PeriphBase,
+    _In_ UINT8 BitMask,
+    _In_ BOOLEAN IsPon,
+    _In_ UINT8 Slot,
+    _In_ UINT8 Latched,
+    _Out_ PBOOLEAN Active,
+    _Out_ PBOOLEAN ShouldClear
+    )
+{
+    BOOLEAN level = FALSE;
+    NTSTATUS status;
+
+    *Active = FALSE;
+    *ShouldClear = FALSE;
+
+    if ((Latched & BitMask) == 0) {
+        return STATUS_SUCCESS;
+    }
+
+    if (Ctx->PinStates[Slot].ActiveBoth) {
+        status = PmicGpioReadPinLevel(Ctx, PeriphBase, BitMask, IsPon, &level);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
+        if (level == Ctx->PinStates[Slot].LastLevel) {
+            /* Sub-ISR pulse already returned to idle; drop and clear latch. */
+            *ShouldClear = TRUE;
+            return STATUS_SUCCESS;
+        }
+    }
+
+    *Active = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+PmicGpioAcknowledgePin(
+    _In_ PPMICGPIO_DEVICE_CONTEXT Ctx,
+    _In_ PIN_NUMBER PinNumber
+    )
+{
+    UINT16 base;
+    UINT8 bitMask;
+    BOOLEAN isPon;
+    UINT8 slot;
+
+    if (!PmicGpioMapPin(PinNumber, &base, &bitMask, &isPon, &slot)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (Ctx->PinStates[slot].ActiveBoth) {
+        Ctx->PinStates[slot].LastLevel = !Ctx->PinStates[slot].LastLevel;
+        return PmicGpioArmLevelPin(Ctx, base, bitMask, Ctx->PinStates[slot].LastLevel, FALSE);
+    }
+
+    return PmicGpioClearPinInterrupt(Ctx, base, bitMask);
 }
 
 NTSTATUS
@@ -354,8 +460,7 @@ PMICGPIOPrepareController(
     ctx->Device = Device;
     ctx->PonEnabledMask = 0;
     ctx->GpioEnabledMask = 0;
-    ctx->PowerKeyDebounce = 0;
-    ctx->PowerKeyState = FALSE;
+    RtlZeroMemory(ctx->PinStates, sizeof(ctx->PinStates));
 
     WDF_OBJECT_ATTRIBUTES_INIT(&objAttrs);
     objAttrs.ParentObject = Device;
@@ -450,7 +555,7 @@ PMICGPIOQueryControllerBasicInformation(
     Information->NumberOfPinsPerBank = PMIC_GPIO_PINS_PER_BANK;
 
     Information->Flags.MemoryMappedController = FALSE;
-    Information->Flags.EmulateDebouncing = TRUE;
+    Information->Flags.EmulateDebouncing = FALSE;
     Information->Flags.EmulateActiveBoth = FALSE;
 
     return STATUS_SUCCESS;
@@ -535,44 +640,29 @@ PMICGPIOReadGpioPins(
     )
 {
     PPMICGPIO_DEVICE_CONTEXT ctx = (PPMICGPIO_DEVICE_CONTEXT)Context;
-    PVOID spmiCtx = ctx->Spmi.Interface.Context;
     PUCHAR buf = (PUCHAR)ReadParameters->Buffer;
-    NTSTATUS status;
 
     RtlZeroMemory(buf, (ReadParameters->PinCount + 7) / 8);
 
     for (ULONG i = 0; i < ReadParameters->PinCount; i++) {
         PIN_NUMBER pin = ReadParameters->PinNumberTable[i] + ReadParameters->BankId * PMIC_GPIO_PINS_PER_BANK;
-        UINT8 val = 0;
+        UINT16 base;
+        UINT8 bitMask;
+        BOOLEAN isPon;
+        UINT8 slot;
+        BOOLEAN level = FALSE;
 
-        if (pin == PIN_POWER_KEY) {
-            status = ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE + PMIC_INT_RT_STS, &val, 1);
-            if (!NT_SUCCESS(status)) {
-                return status;
-            }
-            ctx->PowerKeyState = ((val & PON_KPDPWR_BIT) != 0);
-            if (ctx->PowerKeyState) {
-                buf[i >> 3] |= (UCHAR)(1U << (i & 7));
-            }
-        } else if (pin == PIN_VOLUME_DOWN) {
-            status = ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE + PMIC_INT_RT_STS, &val, 1);
-            if (!NT_SUCCESS(status)) {
-                return status;
-            }
-            if ((val & PON_RESIN_BIT) != 0) {
-                buf[i >> 3] |= (UCHAR)(1U << (i & 7));
-            }
-        } else if (pin > PIN_PMIC_GPIO_BASE && pin <= (PIN_PMIC_GPIO_BASE + PM6125_GPIO_COUNT)) {
-            UINT16 gpioNum = (UINT16)(pin - PIN_PMIC_GPIO_BASE);
-            UINT16 base = PM6125_GPIO_PERIPH(gpioNum);
+        if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon, &slot)) {
+            continue;
+        }
 
-            status = ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_GPIO_REG_STATUS), &val, 1);
-            if (!NT_SUCCESS(status)) {
-                return status;
-            }
-            if ((val & PMIC_GPIO_INT_BIT) != 0) {
-                buf[i >> 3] |= (UCHAR)(1U << (i & 7));
-            }
+        NTSTATUS status = PmicGpioReadPinLevel(ctx, base, bitMask, isPon, &level);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
+
+        if (level) {
+            buf[i >> 3] |= (UCHAR)(1U << (i & 7));
         }
     }
 
@@ -605,9 +695,12 @@ PMICGPIOEnableInterrupt(
     UINT16 base;
     UINT8 bitMask;
     BOOLEAN isPon;
+    UINT8 slot;
+    BOOLEAN activeBoth;
+    BOOLEAN level = FALSE;
     NTSTATUS status;
 
-    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon)) {
+    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon, &slot)) {
         return STATUS_INVALID_PARAMETER;
     }
 
@@ -622,18 +715,21 @@ PMICGPIOEnableInterrupt(
         }
     }
 
-    if (pin == PIN_POWER_KEY) {
-        UINT8 rtSts = 0;
+    activeBoth = PmicGpioIsActiveBoth(EnableParameters->Polarity);
 
-        status = ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE + PMIC_INT_RT_STS, &rtSts, 1);
+    WdfWaitLockAcquire(ctx->ConfigLock, NULL);
+
+    if (activeBoth) {
+        status = PmicGpioReadPinLevel(ctx, base, bitMask, isPon, &level);
         if (!NT_SUCCESS(status)) {
-            return status;
+            goto Exit;
         }
-
-        ctx->PowerKeyDebounce = EnableParameters->DebounceTimeout;
-        ctx->PowerKeyState = ((rtSts & PON_KPDPWR_BIT) != 0);
-        status = PmicGpioArmPowerKey(ctx, ctx->PowerKeyState);
+        ctx->PinStates[slot].ActiveBoth = TRUE;
+        ctx->PinStates[slot].LastLevel = level;
+        status = PmicGpioArmLevelPin(ctx, base, bitMask, level, FALSE);
     } else {
+        ctx->PinStates[slot].ActiveBoth = FALSE;
+        ctx->PinStates[slot].LastLevel = FALSE;
         status = PmicGpioConfigureInterrupt(
             ctx,
             base,
@@ -644,28 +740,41 @@ PMICGPIOEnableInterrupt(
             );
     }
     if (!NT_SUCCESS(status)) {
-        return status;
+        ctx->PinStates[slot].ActiveBoth = FALSE;
+        ctx->PinStates[slot].LastLevel = FALSE;
+        goto Exit;
     }
 
-    status = ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_EN_SET), &bitMask, 1);
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
-
-    status = ctx->Spmi.SetInterruptEnabled(spmiCtx, PM6125_SID_PRIMARY, base, TRUE);
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
-
-    WdfWaitLockAcquire(ctx->ConfigLock, NULL);
     if (isPon) {
         ctx->PonEnabledMask |= bitMask;
     } else {
         ctx->GpioEnabledMask |= (UINT16)(1U << (pin - PIN_PMIC_GPIO_BASE));
     }
-    WdfWaitLockRelease(ctx->ConfigLock);
 
-    return STATUS_SUCCESS;
+    status = ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_EN_SET), &bitMask, 1);
+    if (!NT_SUCCESS(status)) {
+        goto Rollback;
+    }
+
+    status = ctx->Spmi.SetInterruptEnabled(spmiCtx, PM6125_SID_PRIMARY, base, TRUE);
+    if (!NT_SUCCESS(status)) {
+        ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_EN_CLR), &bitMask, 1);
+        goto Rollback;
+    }
+
+Exit:
+    WdfWaitLockRelease(ctx->ConfigLock);
+    return status;
+
+Rollback:
+    if (isPon) {
+        ctx->PonEnabledMask &= (UINT8)~bitMask;
+    } else {
+        ctx->GpioEnabledMask &= (UINT16)~(1U << (pin - PIN_PMIC_GPIO_BASE));
+    }
+    ctx->PinStates[slot].ActiveBoth = FALSE;
+    ctx->PinStates[slot].LastLevel = FALSE;
+    goto Exit;
 }
 
 _Use_decl_annotations_
@@ -681,31 +790,33 @@ PMICGPIODisableInterrupt(
     UINT16 base;
     UINT8 bitMask;
     BOOLEAN isPon;
+    UINT8 slot;
     BOOLEAN disablePic = TRUE;
     NTSTATUS status;
 
-    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon)) {
+    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon, &slot)) {
         return STATUS_INVALID_PARAMETER;
     }
 
-    status = ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_EN_CLR), &bitMask, 1);
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
-
     WdfWaitLockAcquire(ctx->ConfigLock, NULL);
-    if (isPon) {
-        ctx->PonEnabledMask &= (UINT8)~bitMask;
-        disablePic = (ctx->PonEnabledMask == 0);
-    } else {
-        ctx->GpioEnabledMask &= (UINT16)~(1U << (pin - PIN_PMIC_GPIO_BASE));
+
+    status = ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_EN_CLR), &bitMask, 1);
+    if (NT_SUCCESS(status)) {
+        ctx->PinStates[slot].ActiveBoth = FALSE;
+        ctx->PinStates[slot].LastLevel = FALSE;
+        if (isPon) {
+            ctx->PonEnabledMask &= (UINT8)~bitMask;
+            disablePic = (ctx->PonEnabledMask == 0);
+        } else {
+            ctx->GpioEnabledMask &= (UINT16)~(1U << (pin - PIN_PMIC_GPIO_BASE));
+        }
+
+        if (disablePic) {
+            status = ctx->Spmi.SetInterruptEnabled(spmiCtx, PM6125_SID_PRIMARY, base, FALSE);
+        }
     }
+
     WdfWaitLockRelease(ctx->ConfigLock);
-
-    if (disablePic) {
-        status = ctx->Spmi.SetInterruptEnabled(spmiCtx, PM6125_SID_PRIMARY, base, FALSE);
-    }
-
     return status;
 }
 
@@ -721,19 +832,41 @@ PMICGPIOReconfigureInterrupt(
     UINT16 base;
     UINT8 bitMask;
     BOOLEAN isPon;
+    UINT8 slot;
+    BOOLEAN activeBoth;
+    BOOLEAN level = FALSE;
+    NTSTATUS status;
 
-    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon)) {
+    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon, &slot)) {
         return STATUS_INVALID_PARAMETER;
     }
 
-    return PmicGpioConfigureInterrupt(
-        ctx,
-        base,
-        bitMask,
-        ReconfigureParameters->InterruptMode,
-        ReconfigureParameters->Polarity,
-        TRUE
-        );
+    activeBoth = PmicGpioIsActiveBoth(ReconfigureParameters->Polarity);
+
+    WdfWaitLockAcquire(ctx->ConfigLock, NULL);
+
+    if (activeBoth) {
+        status = PmicGpioReadPinLevel(ctx, base, bitMask, isPon, &level);
+        if (NT_SUCCESS(status)) {
+            ctx->PinStates[slot].ActiveBoth = TRUE;
+            ctx->PinStates[slot].LastLevel = level;
+            status = PmicGpioArmLevelPin(ctx, base, bitMask, level, TRUE);
+        }
+    } else {
+        ctx->PinStates[slot].ActiveBoth = FALSE;
+        ctx->PinStates[slot].LastLevel = FALSE;
+        status = PmicGpioConfigureInterrupt(
+            ctx,
+            base,
+            bitMask,
+            ReconfigureParameters->InterruptMode,
+            ReconfigureParameters->Polarity,
+            TRUE
+            );
+    }
+
+    WdfWaitLockRelease(ctx->ConfigLock);
+    return status;
 }
 
 _Use_decl_annotations_
@@ -794,16 +927,10 @@ PMICGPIOUnmaskInterrupt(
     UINT16 base;
     UINT8 bitMask;
     BOOLEAN isPon;
+    UINT8 slot;
 
-    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon)) {
+    if (!PmicGpioMapPin(pin, &base, &bitMask, &isPon, &slot)) {
         return STATUS_INVALID_PARAMETER;
-    }
-
-    if (pin == PIN_POWER_KEY && ctx->PowerKeyDebounce > 0) {
-        NTSTATUS status = PmicGpioArmPowerKey(ctx, ctx->PowerKeyState);
-        if (!NT_SUCCESS(status)) {
-            return status;
-        }
     }
 
     return ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_EN_SET), &bitMask, 1);
@@ -818,31 +945,52 @@ PMICGPIOQueryActiveInterrupts(
 {
     PPMICGPIO_DEVICE_CONTEXT ctx = (PPMICGPIO_DEVICE_CONTEXT)Context;
     PVOID spmiCtx = ctx->Spmi.Interface.Context;
-    NTSTATUS status;
+    NTSTATUS status = STATUS_SUCCESS;
 
     QueryActiveParameters->ActiveMask = 0;
+
+    WdfWaitLockAcquire(ctx->ConfigLock, NULL);
 
     if (QueryActiveParameters->BankId == 0) {
         UINT8 latched = 0;
         UINT8 enabledMask = (UINT8)(ctx->PonEnabledMask & (PON_KPDPWR_BIT | PON_RESIN_BIT));
-        UINT8 stray;
+        UINT8 clearMask;
+        BOOLEAN active = FALSE;
+        BOOLEAN shouldClear = FALSE;
 
         status = ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE + PMIC_INT_LATCHED_STS, &latched, 1);
         if (!NT_SUCCESS(status)) {
-            return status;
+            goto Exit;
         }
 
-        if ((latched & enabledMask & PON_KPDPWR_BIT) != 0) {
-            QueryActiveParameters->ActiveMask |= (1ULL << PIN_POWER_KEY);
-        }
-        if ((latched & enabledMask & PON_RESIN_BIT) != 0) {
-            QueryActiveParameters->ActiveMask |= (1ULL << PIN_VOLUME_DOWN);
+        clearMask = (UINT8)(latched & ~enabledMask);
+
+        if ((enabledMask & PON_KPDPWR_BIT) != 0) {
+            status = PmicGpioProcessActivePin(ctx, PM6125_PON_BASE, PON_KPDPWR_BIT, TRUE, 0, latched, &active, &shouldClear);
+            if (!NT_SUCCESS(status)) {
+                goto Exit;
+            }
+            if (active) {
+                QueryActiveParameters->ActiveMask |= (1ULL << PIN_POWER_KEY);
+            } else if (shouldClear) {
+                clearMask |= PON_KPDPWR_BIT;
+            }
         }
 
-        stray = (UINT8)(latched & ~enabledMask);
-        if (stray != 0) {
-            ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE + PMIC_INT_LATCHED_CLR, &stray, 1);
-            ctx->Spmi.ClearInterrupt(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE, stray);
+        if ((enabledMask & PON_RESIN_BIT) != 0) {
+            status = PmicGpioProcessActivePin(ctx, PM6125_PON_BASE, PON_RESIN_BIT, TRUE, 1, latched, &active, &shouldClear);
+            if (!NT_SUCCESS(status)) {
+                goto Exit;
+            }
+            if (active) {
+                QueryActiveParameters->ActiveMask |= (1ULL << PIN_VOLUME_DOWN);
+            } else if (shouldClear) {
+                clearMask |= PON_RESIN_BIT;
+            }
+        }
+
+        if (clearMask != 0) {
+            PmicGpioClearPinInterrupt(ctx, PM6125_PON_BASE, clearMask);
         }
     } else if (QueryActiveParameters->BankId == PIN_PMIC_GPIO_BANK) {
         UINT16 enabledMask = ctx->GpioEnabledMask;
@@ -851,18 +999,44 @@ PMICGPIOQueryActiveInterrupts(
             if ((enabledMask & (1U << gpio)) != 0) {
                 UINT8 latched = 0;
                 UINT16 base = PM6125_GPIO_PERIPH(gpio);
+                BOOLEAN active = FALSE;
+                BOOLEAN shouldClear = FALSE;
+                UINT8 clearMask;
+
                 status = ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_LATCHED_STS), &latched, 1);
                 if (!NT_SUCCESS(status)) {
-                    return status;
+                    goto Exit;
                 }
-                if ((latched & PMIC_GPIO_INT_BIT) != 0) {
+
+                status = PmicGpioProcessActivePin(
+                    ctx,
+                    base,
+                    PMIC_GPIO_INT_BIT,
+                    FALSE,
+                    (UINT8)(1 + gpio),
+                    latched,
+                    &active,
+                    &shouldClear
+                    );
+                if (!NT_SUCCESS(status)) {
+                    goto Exit;
+                }
+
+                if (active) {
                     QueryActiveParameters->ActiveMask |= (1ULL << gpio);
+                }
+
+                clearMask = (UINT8)((latched & ~PMIC_GPIO_INT_BIT) | (shouldClear ? PMIC_GPIO_INT_BIT : 0));
+                if (clearMask != 0) {
+                    PmicGpioClearPinInterrupt(ctx, base, clearMask);
                 }
             }
         }
     }
 
-    return STATUS_SUCCESS;
+Exit:
+    WdfWaitLockRelease(ctx->ConfigLock);
+    return status;
 }
 
 _Use_decl_annotations_
@@ -873,52 +1047,38 @@ PMICGPIOClearActiveInterrupts(
     )
 {
     PPMICGPIO_DEVICE_CONTEXT ctx = (PPMICGPIO_DEVICE_CONTEXT)Context;
-    PVOID spmiCtx = ctx->Spmi.Interface.Context;
     ULONG64 mask = ClearParameters->ClearActiveMask;
     NTSTATUS status = STATUS_SUCCESS;
 
+    WdfWaitLockAcquire(ctx->ConfigLock, NULL);
+
     if (ClearParameters->BankId == 0) {
         if ((mask & (1ULL << PIN_POWER_KEY)) != 0) {
-            if (ctx->PowerKeyDebounce == 0) {
-                ctx->PowerKeyState = !ctx->PowerKeyState;
-                status = PmicGpioArmPowerKey(ctx, ctx->PowerKeyState);
-            } else {
-                UINT8 rtSts = 0;
-                status = ctx->Spmi.Read(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE + PMIC_INT_RT_STS, &rtSts, 1);
-                if (NT_SUCCESS(status)) {
-                    status = PmicGpioArmPowerKey(ctx, (rtSts & PON_KPDPWR_BIT) != 0);
-                }
-            }
+            status = PmicGpioAcknowledgePin(ctx, PIN_POWER_KEY);
             if (!NT_SUCCESS(status)) {
-                return status;
+                goto Exit;
             }
         }
 
         if ((mask & (1ULL << PIN_VOLUME_DOWN)) != 0) {
-            UINT8 ponClr = PON_RESIN_BIT;
-            status = ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE + PMIC_INT_LATCHED_CLR, &ponClr, 1);
+            status = PmicGpioAcknowledgePin(ctx, PIN_VOLUME_DOWN);
             if (!NT_SUCCESS(status)) {
-                return status;
+                goto Exit;
             }
-            status = ctx->Spmi.ClearInterrupt(spmiCtx, PM6125_SID_PRIMARY, PM6125_PON_BASE, ponClr);
         }
     } else if (ClearParameters->BankId == PIN_PMIC_GPIO_BANK) {
         for (UINT16 gpio = 1; gpio <= PM6125_GPIO_COUNT; gpio++) {
             if ((mask & (1ULL << gpio)) != 0) {
-                UINT8 val = PMIC_GPIO_INT_BIT;
-                UINT16 base = PM6125_GPIO_PERIPH(gpio);
-                status = ctx->Spmi.Write(spmiCtx, PM6125_SID_PRIMARY, (UINT16)(base + PMIC_INT_LATCHED_CLR), &val, 1);
+                status = PmicGpioAcknowledgePin(ctx, PIN_PMIC_GPIO_BASE + gpio);
                 if (!NT_SUCCESS(status)) {
-                    return status;
-                }
-                status = ctx->Spmi.ClearInterrupt(spmiCtx, PM6125_SID_PRIMARY, base, PMIC_GPIO_INT_BIT);
-                if (!NT_SUCCESS(status)) {
-                    return status;
+                    goto Exit;
                 }
             }
         }
     }
 
+Exit:
+    WdfWaitLockRelease(ctx->ConfigLock);
     return status;
 }
 
