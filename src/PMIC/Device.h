@@ -8,19 +8,11 @@ EXTERN_C_START
 #define MAX_PMIC_NUMBER     16
 #define PMIC_REVID_BYTES    6
 
-typedef enum _PMIC_MODEL
-{
-    PMIC_UNKNOWN = 0,
-    PMIC_PMI632  = 0x25,
-    PMIC_PM6125  = 0x2D,
-} PMIC_MODEL;
-
 typedef struct _PMIC_INFO
 {
     UINT32 Index;
     UINT8 SlaveId[2];
     UINT8 RevId[PMIC_REVID_BYTES];
-    PMIC_MODEL Model;
 } PMIC_INFO, *PPMIC_INFO;
 
 typedef struct _DEVICE_CONTEXT

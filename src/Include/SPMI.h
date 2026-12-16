@@ -31,15 +31,6 @@ NTSTATUS
 
 typedef
 NTSTATUS
-(*PSPMI_QUERY_INT_STATUS)(
-    _In_ PVOID Context,
-    _In_ UINT8 Sid,
-    _In_ UINT16 Addr,
-    _Out_ PUINT8 StatusMask
-    );
-
-typedef
-NTSTATUS
 (*PSPMI_CLEAR_INT)(
     _In_ PVOID Context,
     _In_ UINT8 Sid,
@@ -59,6 +50,5 @@ typedef struct _SPMI_INTERFACE
     PSPMI_READ Read;
     PSPMI_WRITE Write;
     PSPMI_SET_INT_ENABLED SetInterruptEnabled;
-    PSPMI_QUERY_INT_STATUS QueryInterruptStatus;
     PSPMI_CLEAR_INT ClearInterrupt;
 } SPMI_INTERFACE, *PSPMI_INTERFACE;

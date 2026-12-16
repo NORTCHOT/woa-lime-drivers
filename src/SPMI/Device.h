@@ -23,7 +23,6 @@ EXTERN_C_START
 #define SPMI_REG_RDATA1             0x1C
 
 #define SPMI_PIC_ACC_ENABLE_OFFSET  0x0100
-#define SPMI_PIC_IRQ_STATUS_OFFSET  0x0104
 #define SPMI_PIC_IRQ_CLEAR_OFFSET   0x0108
 #define SPMI_PIC_ACC_ENABLE_BIT     0x01
 
@@ -46,7 +45,7 @@ EXTERN_C_START
 #define SPMI_EE_APSS                0
 #define SPMI_POLL_TIMEOUT_US        5000
 
-#define SPMI_COMBINED_MIN_LENGTH    (SPMI_INTR_OFFSET + SPMI_INTR_LENGTH)
+#define SPMI_COMBINED_MIN_LENGTH    (SPMI_OBSRVR_OFFSET + SPMI_OBSRVR_LENGTH)
 #define SPMI_CNFG_OFFSET            0x0000A000
 #define SPMI_CNFG_LENGTH            0x00026000
 #define SPMI_CORE_OFFSET            0x00040000
@@ -55,8 +54,6 @@ EXTERN_C_START
 #define SPMI_CHNLS_LENGTH           0x02000000
 #define SPMI_OBSRVR_OFFSET          0x02200000
 #define SPMI_OBSRVR_LENGTH          0x00100000
-#define SPMI_INTR_OFFSET            0x02300000
-#define SPMI_INTR_LENGTH            0x000A0000
 
 typedef struct _APID_DATA
 {
@@ -75,8 +72,6 @@ typedef struct _DEVICE_CONTEXT
     ULONG ChnlsLength;
     PUCHAR Obsrvr;
     ULONG ObsrvrLength;
-    PUCHAR Intr;
-    ULONG IntrLength;
     PUCHAR Cnfg;
     ULONG CnfgLength;
     UINT16 PpidToApid[SPMI_MAX_PPID];

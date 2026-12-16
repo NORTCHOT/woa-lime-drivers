@@ -251,48 +251,6 @@ SPMIInterfaceSetInterruptEnabled(
 }
 
 NTSTATUS
-SPMIInterfaceQueryInterruptStatus(
-    _In_ PVOID Context,
-    _In_ UINT8 Sid,
-    _In_ UINT16 Addr,
-    _Out_ PUINT8 StatusMask
-    )
-{
-    PDEVICE_CONTEXT deviceContext = (PDEVICE_CONTEXT)Context;
-    NTSTATUS status;
-    UINT16 apid;
-    ULONG offset;
-    ULONG reg;
-
-    if (deviceContext == NULL || StatusMask == NULL) {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    *StatusMask = 0;
-
-    status = SpmiResolveApidFromTable(deviceContext->PpidToIrqApid, Sid, Addr, &apid);
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
-
-    if (deviceContext->ApidData[apid].IrqEe != SPMI_EE_APSS) {
-        return STATUS_ACCESS_DENIED;
-    }
-
-    offset = (ULONG)apid * SPMI_CHN_CH_STRIDE;
-    if (offset + SPMI_PIC_IRQ_STATUS_OFFSET + sizeof(ULONG) > deviceContext->ChnlsLength) {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    WdfSpinLockAcquire(deviceContext->IoLock);
-    reg = SpmiRead32(deviceContext->Chnls, offset + SPMI_PIC_IRQ_STATUS_OFFSET);
-    WdfSpinLockRelease(deviceContext->IoLock);
-
-    *StatusMask = (UINT8)(reg & 0xFF);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
 SPMIInterfaceClearInterrupt(
     _In_ PVOID Context,
     _In_ UINT8 Sid,
@@ -466,12 +424,6 @@ SpmiMapResources(
             return status;
         }
 
-        addr.QuadPart = base.QuadPart + SPMI_INTR_OFFSET;
-        status = SpmiMapSingleWindow(addr, SPMI_INTR_LENGTH, &Context->Intr, &Context->IntrLength);
-        if (!NT_SUCCESS(status)) {
-            return status;
-        }
-
         addr.QuadPart = base.QuadPart + SPMI_CNFG_OFFSET;
         status = SpmiMapSingleWindow(addr, SPMI_CNFG_LENGTH, &Context->Cnfg, &Context->CnfgLength);
         return status;
@@ -493,10 +445,7 @@ SpmiMapResources(
             return status;
         }
 
-        status = SpmiMapSingleWindow(memDescs[3]->u.Memory.Start, memDescs[3]->u.Memory.Length, &Context->Intr, &Context->IntrLength);
-        if (!NT_SUCCESS(status)) {
-            return status;
-        }
+        // skip memDescs[3] (intr window), interrupts are serviced via channel registers
 
         status = SpmiMapSingleWindow(memDescs[4]->u.Memory.Start, memDescs[4]->u.Memory.Length, &Context->Cnfg, &Context->CnfgLength);
         return status;
@@ -548,7 +497,6 @@ SPMIPrepareHardware(
     spmiInterface.Read = SPMIInterfaceRead;
     spmiInterface.Write = SPMIInterfaceWrite;
     spmiInterface.SetInterruptEnabled = SPMIInterfaceSetInterruptEnabled;
-    spmiInterface.QueryInterruptStatus = SPMIInterfaceQueryInterruptStatus;
     spmiInterface.ClearInterrupt = SPMIInterfaceClearInterrupt;
 
     WDF_QUERY_INTERFACE_CONFIG_INIT(
@@ -593,12 +541,6 @@ SPMIReleaseHardware(
         MmUnmapIoSpace(deviceContext->Obsrvr, deviceContext->ObsrvrLength);
         deviceContext->Obsrvr = NULL;
         deviceContext->ObsrvrLength = 0;
-    }
-
-    if (deviceContext->Intr != NULL) {
-        MmUnmapIoSpace(deviceContext->Intr, deviceContext->IntrLength);
-        deviceContext->Intr = NULL;
-        deviceContext->IntrLength = 0;
     }
 
     if (deviceContext->Cnfg != NULL) {

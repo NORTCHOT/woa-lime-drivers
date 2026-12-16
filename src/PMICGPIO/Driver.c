@@ -383,7 +383,6 @@ DriverEntry(
     packet.CLIENT_UnmaskInterrupt = PMICGPIOUnmaskInterrupt;
     packet.CLIENT_QueryActiveInterrupts = PMICGPIOQueryActiveInterrupts;
     packet.CLIENT_ClearActiveInterrupts = PMICGPIOClearActiveInterrupts;
-    packet.CLIENT_ControllerSpecificFunction = PMICGPIOControllerSpecificFunction;
 
     status = GPIO_CLX_RegisterClient(driver, &packet, RegistryPath);
     if (!NT_SUCCESS(status)) {
@@ -1080,20 +1079,4 @@ PMICGPIOClearActiveInterrupts(
 Exit:
     WdfWaitLockRelease(ctx->ConfigLock);
     return status;
-}
-
-_Use_decl_annotations_
-NTSTATUS
-PMICGPIOControllerSpecificFunction(
-    PVOID Context,
-    PGPIO_CLIENT_CONTROLLER_SPECIFIC_FUNCTION_PARAMETERS Parameters
-    )
-{
-    UNREFERENCED_PARAMETER(Context);
-
-    if (Parameters != NULL) {
-        Parameters->BytesWritten = 0;
-    }
-
-    return STATUS_SUCCESS;
 }

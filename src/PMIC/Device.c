@@ -188,8 +188,6 @@ PMICPrepareHardware(
             return status;
         }
 
-        pmic->Model = (PMIC_MODEL)pmic->RevId[5];
-
         TraceEvents(
             TRACE_LEVEL_INFORMATION,
             TRACE_DEVICE,
