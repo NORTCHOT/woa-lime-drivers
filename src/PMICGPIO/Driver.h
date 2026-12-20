@@ -3,6 +3,9 @@
  * Copyright (c) 2012-2014, 2016-2021 The Linux Foundation. All rights reserved.
  * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2026 NORTCHOT
+ * 
+ * This driver is based on the driver from the Linux kernel
+ * Source: https://github.com/torvalds/linux/blob/master/drivers/pinctrl/qcom/pinctrl-spmi-gpio.c
  */
 #pragma once
 

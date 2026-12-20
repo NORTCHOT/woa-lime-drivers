@@ -2,6 +2,9 @@
 /*
  * Copyright (c) 2012-2015, 2017, 2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2026 NORTCHOT
+ * 
+ * This driver is based on the driver from the Linux kernel
+ * Source: https://github.com/torvalds/linux/blob/master/drivers/mfd/qcom-spmi-pmic.c
  */
 #pragma once
 

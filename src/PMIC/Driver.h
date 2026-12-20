@@ -2,6 +2,9 @@
 /*
  * Copyright (c) 2014, The Linux Foundation. All rights reserved.
  * Copyright (c) 2026 NORTCHOT
+ *
+ * This driver is based on the driver from the Linux kernel
+ * Source: https://github.com/torvalds/linux/blob/master/drivers/spmi/spmi-pmic-arb.c
  */
 #pragma once
 
